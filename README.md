@@ -101,7 +101,7 @@ mix credo --strict
 ```
 
 Releases are made by maintainers with `scripts/release`; see
-[PUBLISHING.md](PUBLISHING.md).
+[PUBLISHING.md](https://github.com/Tango-Tango/nws_text/blob/main/PUBLISHING.md).
 
 The test corpus contains 169 unmodified product examples from
 [pyIEM](https://github.com/akrherz/pyIEM). Its expected results are generated
