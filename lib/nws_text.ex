@@ -21,12 +21,13 @@ defmodule NwsText do
 
   @doc "Parse headlines, labeled sections, and impact tags from product text; no WMO header is needed."
   def parse_narrative(text) when is_binary(text) do
-    lines = String.split(text, "\n")
+    normalized = Parser.LineEndings.normalize_narrative(text)
+    lines = String.split(normalized, "\n")
 
     {:ok,
      %Narrative{
        headlines: Parser.Narrative.headlines(lines),
-       sections: Sections.parse(text),
+       sections: Sections.parse(normalized),
        impact_tags: Parser.Narrative.tags(lines)
      }}
   end
