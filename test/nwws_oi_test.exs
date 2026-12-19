@@ -851,7 +851,7 @@ defmodule NwsText.NwwsOiTest do
     test "parses identically for \\n\\n, \\r\\r\\n, and single-\\n text", %{raw: raw, product: product} do
       reference_time = ~U[2026-12-19 04:16:00Z]
 
-      for variant <- [noaaport(raw), single_newline(raw)] do
+      for variant <- [raw |> single_newline() |> noaaport(), single_newline(raw)] do
         other = parse!(variant, reference_time)
 
         assert other.raw_text == variant
@@ -947,7 +947,7 @@ defmodule NwsText.NwwsOiTest do
 
     test "parses identically for \\r\\r\\n wrapper text", %{raw: raw, product: product} do
       [wrapper, xml] = String.split(raw, "<?xml", parts: 2)
-      variant = noaaport(wrapper) <> "<?xml" <> xml
+      variant = (wrapper |> single_newline() |> noaaport()) <> "<?xml" <> xml
       other = parse!(variant, ~U[2026-12-19 04:16:00Z])
       assert other.cap == product.cap
       assert other.awips_id == "CAPLOX"
@@ -1279,5 +1279,223 @@ defmodule NwsText.NwwsOiTest do
       product = parse_cap(xml)
       assert %CAP{source: nil, scope: nil, note: "a note", codes: ["A", "B"]} = product.cap
     end
+  end
+
+  describe "regression: verbatim Segment.raw_text" do
+    test "preserves \\r\\n bytes" do
+      raw = "WHUS46 KLOX 190416\r\nCFWLOX\r\nBody"
+      assert [segment] = parse!(raw, ~U[2026-12-19 04:16:00Z]).segments
+      assert segment.raw_text == raw
+    end
+
+    test "is an exact substring of raw for \\r\\r\\n and \\n\\n CFWLOX" do
+      for raw <- [@cfwlox |> single_newline() |> noaaport(), @cfwlox] do
+        product = parse!(raw, ~U[2026-12-19 04:16:00Z])
+        assert product.segments != []
+
+        for segment <- product.segments do
+          assert String.contains?(raw, segment.raw_text)
+        end
+      end
+    end
+  end
+
+  describe "regression: source-mapped line numbers" do
+    test "ParseError.line is the original source line" do
+      raw = "WHUS46 KLOX 190416\n\nCFWLOX\n\nALZ123-x"
+
+      assert {:error, %NwsText.ParseError{code: :invalid_ugc, line: 5}} =
+               NwsText.parse(raw, reference_time: ~U[2026-12-19 04:16:00Z])
+    end
+
+    test "invalid polygon after && reports the source line" do
+      raw = String.replace(@ffsmfl, "LAT...LON 2576 8015", "LAT...LON 9999 8015")
+      product = parse!(raw, ~U[2026-12-19 04:27:00Z])
+      assert [%NwsText.Diagnostic{code: :invalid_polygon, line: line}] = product.diagnostics
+      assert line == line_of(raw, "LAT...LON")
+    end
+
+    test "invalid polygon in a second segment reports the source line" do
+      raw =
+        String.replace(@ffsmfl, "WR", "FLC087-190437-\n\nMiami-Dade FL-\n\nText.\n\nLAT...LON 9999 8015\n\n$$\n\nWR")
+
+      product = parse!(raw, ~U[2026-12-19 04:27:00Z])
+      assert [%NwsText.Diagnostic{code: :invalid_polygon, line: line}] = product.diagnostics
+      assert line == line_of(raw, "LAT...LON 9999")
+    end
+
+    test "invalid CAP effective timestamp reports the <alert source line" do
+      raw = String.replace(@capmfl, ~r{<effective>[^<]*</effective>}, "<effective>bogus</effective>")
+      product = parse!(raw, ~U[2026-12-19 04:27:00Z])
+
+      assert [%NwsText.Diagnostic{code: :invalid_cap_timestamp, line: line, message: "invalid CAP effective timestamp"}] =
+               product.diagnostics
+
+      assert line == line_of(raw, "<alert")
+    end
+  end
+
+  describe "regression: header-anchored spacing detection" do
+    test "a stray single \\n inside double-spaced FFSMFL still parses cleanly" do
+      raw = String.replace(@ffsmfl, "Miami-Dade FL-\n\n  1127 PM", "Miami-Dade FL-\n1127 PM")
+
+      raw =
+        if raw == @ffsmfl,
+          do: String.replace(@ffsmfl, "Miami-Dade FL-\n\n1127 PM", "Miami-Dade FL-\n1127 PM"),
+          else: raw
+
+      refute raw == @ffsmfl
+      product = parse!(raw, ~U[2026-12-19 04:27:00Z])
+
+      assert product.diagnostics == []
+      assert {product.wmo_id, product.issuing_center, product.awips_id} == {"WGUS72", "KMFL", "FFSMFL"}
+      assert [first | _] = product.segments
+      assert ugcs(first) == ["FLC086"]
+      assert [%{action: "CAN", phenomenon: "FF", event_tracking_number: 26}] = first.vtec_codes
+      assert %Geo.Polygon{coordinates: [ring]} = first.polygon
+      assert length(ring) == 5
+    end
+
+    test "CAP wrapper with an XML prolog and comment on adjacent lines" do
+      xml = String.replace(cap_xml(), "<alert", "<!--source-->\n<alert", global: false)
+      product = parse_cap(xml)
+      assert product.diagnostics == []
+      assert product.wmo_id == "XOUS56"
+      assert product.awips_id == "CAPLOX"
+      assert %CAP{identifier: "id-1"} = product.cap
+    end
+
+    test "whitespace-only blank separators" do
+      raw = "WHUS46 KLOX 190416\n \nCFWLOX\n \nBody"
+      assert parse!(raw, ~U[2026-12-19 04:16:00Z]).awips_id == "CFWLOX"
+    end
+
+    test "no preamble and no AWIPS ID" do
+      raw = "WHUS46 KLOX 190416\n\nALZ123-\n\n124-191800-"
+      product = parse!(raw, ~U[2026-12-19 04:16:00Z])
+      assert [segment | _] = product.segments
+      assert ugcs(segment) == ["ALZ123", "ALZ124"]
+    end
+
+    test "single-spaced product with no AWIPS ID and a 4-LF gap does not collapse" do
+      raw = "WGUS72 KMFL 190427\n\nPara one.\n\nPara two.\n\n\n\n* WHAT...Flooding.\n\nMore.\n\n$$\n"
+      product = parse!(raw, ~U[2026-12-19 04:27:00Z])
+      assert product.raw_text == raw
+      assert Enum.any?(product.segments, &(&1.raw_text =~ "Para one.\n\nPara two."))
+    end
+  end
+
+  describe "regression: parse_narrative :auto and line_endings option" do
+    test "does not collapse on unrelated 4-LF gaps" do
+      assert {:ok, n} = NwsText.parse_narrative("WHAT...Flooding\n\nUnrelated.\n\n\n\nFooter")
+      assert [%{label: "WHAT", text: "Flooding"}] = n.sections
+
+      text =
+        "* WHAT...Minor flooding.\n\nSecond paragraph here.\n\n\n\nPRECAUTIONARY/PREPAREDNESS ACTIONS...\n\nStay safe.\n"
+
+      assert {:ok, n} = NwsText.parse_narrative(text)
+      assert %{text: "Minor flooding."} = Enum.find(n.sections, &(&1.label == "WHAT"))
+    end
+
+    test "does not treat a leading headline plus paragraph as double-spaced" do
+      text = "...FLOOD WARNING CONTINUES\n\nThe river is rising.\n\n* WHAT...Minor flooding.\n"
+      assert {:ok, n} = NwsText.parse_narrative(text)
+      assert %{text: "Minor flooding."} = Enum.find(n.sections, &(&1.label == "WHAT"))
+      assert n.headlines == []
+    end
+
+    test "explicit line_endings: :double collapses" do
+      text = "* WHAT...Minor flooding is\n\noccurring now.\n"
+      assert {:ok, n} = NwsText.parse_narrative(text, line_endings: :double)
+      assert [%{label: "WHAT", text: "Minor flooding is\noccurring now."}] = n.sections
+    end
+
+    test "explicit :single is accepted and an invalid value is rejected" do
+      assert {:ok, _} = NwsText.parse_narrative("* WHAT...x\n", line_endings: :single)
+
+      assert {:error, %NwsText.ParseError{code: :invalid_input}} =
+               NwsText.parse_narrative("* WHAT...x\n", line_endings: :bogus)
+    end
+  end
+
+  describe "regression: CAP polygon validation and messages" do
+    test "signed zero is rejected" do
+      for text <- ["0,0 -0,0 0,-0", "0,0 -0.0,0.0 0.0,-0.0 1,1"] do
+        product = parse_cap(cap_xml(area: polygon_xml(text)))
+        assert [%NwsText.Diagnostic{code: :invalid_cap_polygon}] = product.diagnostics
+        assert only_area(product).polygons == []
+      end
+    end
+
+    test "child XML element inside <polygon> is rejected" do
+      bad = "<polygon>0,0 0,1 <bad>3,4</bad>1,1</polygon>"
+      good = polygon_xml("25.0,-80.0 25.5,-80.5 26.0,-80.0")
+      product = parse_cap(cap_xml(area: bad))
+      assert [%NwsText.Diagnostic{code: :invalid_cap_polygon}] = product.diagnostics
+      assert only_area(product).polygons == []
+
+      product = parse_cap(cap_xml(area: bad <> good))
+      assert [%NwsText.Diagnostic{code: :invalid_cap_polygon}] = product.diagnostics
+      assert [%Geo.Polygon{}] = only_area(product).polygons
+    end
+
+    test "diagnostic messages name the field" do
+      for {tag, name} <- [{"effective", "effective"}, {"onset", "onset"}, {"expires", "expires"}] do
+        product = parse_cap(cap_xml(info: "<#{tag}>nope</#{tag}>"))
+        assert [%{message: message}] = product.diagnostics
+        assert message == "invalid CAP #{name} timestamp"
+      end
+
+      xml = String.replace(cap_xml(), "<sent>2026-12-19T04:23:32-00:00</sent>", "<sent>nope</sent>")
+      assert Enum.any?(parse_cap(xml).diagnostics, &(&1.message == "invalid CAP sent timestamp"))
+
+      product = parse_cap(cap_xml(area: polygon_xml("bad")))
+      assert [%{message: "invalid CAP polygon"}] = product.diagnostics
+    end
+  end
+
+  describe "regression: CAP 1 MB limit applies to original bytes" do
+    test "\\r\\n document over 1,000,000 bytes fails even if smaller once \\r is stripped" do
+      padding = String.duplicate(String.duplicate("a", 50) <> "\r\n", 19_300)
+
+      xml =
+        cap_xml() |> String.replace("\n", "\r\n") |> String.replace("</alert>", "<!--" <> padding <> "-->\r\n</alert>")
+
+      assert byte_size(xml) > 1_000_000
+      assert byte_size(String.replace(xml, "\r", "")) <= 1_000_000
+
+      product = parse!("XOUS56 KWBC 190416\r\nCAPLOX\r\n" <> xml, ~U[2026-12-19 04:16:00Z])
+      assert Enum.any?(product.diagnostics, &(&1.code == :cap_too_large))
+      assert product.cap == nil
+    end
+  end
+
+  describe "regression: empty CAP elements" do
+    test "empty timestamps emit diagnostics and are nil" do
+      for {tag, field} <- [{"effective", :effective_at}, {"onset", :onset_at}, {"expires", :expires_at}] do
+        product = parse_cap(cap_xml(info: "<#{tag}/>"))
+        assert [%NwsText.Diagnostic{code: :invalid_cap_timestamp}] = product.diagnostics
+        assert [info] = product.cap.infos
+        assert Map.fetch!(info, field) == nil
+      end
+    end
+
+    test "empty <polygon/> emits a diagnostic and is omitted" do
+      product = parse_cap(cap_xml(area: "<polygon/>"))
+      assert [%NwsText.Diagnostic{code: :invalid_cap_polygon}] = product.diagnostics
+      assert only_area(product).polygons == []
+    end
+
+    test "empty <note/> is \"\" while an absent note is nil" do
+      assert parse_cap(String.replace(cap_xml(), "<note>a note</note>", "<note/>")).cap.note == ""
+      assert parse_cap(String.replace(cap_xml(), "<note>a note</note>", "")).cap.note == nil
+    end
+  end
+
+  defp line_of(raw, needle) do
+    raw
+    |> String.split("\n")
+    |> Enum.find_index(&String.contains?(&1, needle))
+    |> Kernel.+(1)
   end
 end

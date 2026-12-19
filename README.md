@@ -76,7 +76,7 @@ text stays in the raw text only.
 - **CAP:** Embedded CAP XML is limited to 1 MB and parsed with
   [Saxy](https://hex.pm/packages/saxy). Entities are not expanded, and any DTD or
   entity declaration is rejected. CAP fields are matched by namespace URI, and CAP
-  text is never scanned for UGC or VTEC lines. Full CAP 1.2 extraction includes
+  text is never scanned for UGC or VTEC lines. Expanded CAP 1.2 extraction models
   envelope metadata, `Info` fields and parameters, `Area` polygons converted from
   CAP `lat,lon` to `{lon, lat}` `%Geo.Polygon{srid: 4326}`, and RFC 3339 `-00:00`
   timestamps.
@@ -86,6 +86,8 @@ text stays in the raw text only.
 - **Segments / trailing text:** Non-empty text after the final `$$`, such as forecaster initials
   like `WR`, is kept as a trailing segment with empty `ugc_codes` and `vtec_codes` for raw-text
   fidelity. Callers that only want coded segments should filter on those fields.
+  `NwsText.parse_narrative/2` accepts an optional `line_endings: :auto | :single | :double`
+  (default `:auto`).
 - **Raw text:** `raw_text` is kept on the product and on every segment, so
   nothing is lost when a field is not modeled.
 

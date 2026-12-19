@@ -16,11 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays unchanged, and single-`\n` paragraph breaks are preserved.
 - RFC 3339 `-00:00` timestamp support in CAP 1.2 XML (`sent_at`, `effective_at`, `onset_at`,
   `expires_at`).
-- Full CAP 1.2 extraction on `NwsText.Model.CAP` (`source`, `scope`, `note`, `codes`),
+- Expanded CAP 1.2 extraction on `NwsText.Model.CAP` (`source`, `scope`, `note`, `codes`),
   `NwsText.Model.CAP.Info` (`language`, `category`, `response_type`, `urgency`, `severity`,
   `certainty`, `effective_at`, `onset_at`, `expires_at`, `sender_name`, `headline`, `description`,
   `instruction`, `web`, `parameters`), and `NwsText.Model.CAP.Area` (`polygons` converted from
   `lat,lon` to `{lon, lat}` `%Geo.Polygon{srid: 4326}`).
+
+### Changed
+
+- Non-fatal `:invalid_cap_timestamp` diagnostics for malformed or empty optional CAP `<info>`
+  timestamps (`effective`, `onset`, `expires`) and `:invalid_cap_polygon` diagnostics for malformed
+  or empty CAP `<polygon>` elements, with field-specific diagnostic messages.
+- `NwsText.parse_narrative/2` accepts an optional `line_endings: :auto | :single | :double` option
+  (default `:auto`).
+- Documented that uncoded trailing text after the final `$$` (such as forecaster initials) is kept
+  as a trailing segment with empty `ugc_codes` and `vtec_codes`.
 
 ## [0.1.1] - 2026-10-19
 

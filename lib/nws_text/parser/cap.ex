@@ -59,14 +59,14 @@ defmodule NwsText.Parser.CAP do
          }, diagnostics}
 
       :error ->
-        diagnostic(:invalid_cap_timestamp)
+        diagnostic(:invalid_cap_timestamp, "invalid CAP sent timestamp")
     end
   end
 
   defp timestamp(nil), do: :error
 
   defp timestamp(text) do
-    normalized = if String.ends_with?(text, "-00:00"), do: String.replace_suffix(text, "-00:00", "+00:00"), else: text
+    normalized = String.replace_suffix(text, "-00:00", "+00:00")
 
     case DateTime.from_iso8601(normalized) do
       {:ok, datetime, _} -> {:ok, datetime}
@@ -82,7 +82,7 @@ defmodule NwsText.Parser.CAP do
       text ->
         case timestamp(text) do
           {:ok, datetime} -> {datetime, []}
-          :error -> {nil, [note(:invalid_cap_timestamp)]}
+          :error -> {nil, [note(:invalid_cap_timestamp, "invalid CAP #{tag} timestamp")]}
         end
     end
   end
@@ -121,7 +121,7 @@ defmodule NwsText.Parser.CAP do
   end
 
   defp area(node, scope) do
-    results = node |> children("polygon", scope) |> Enum.map(fn {child, child_scope} -> polygon(child, child_scope) end)
+    results = node |> children("polygon", scope) |> Enum.map(fn {child, _scope} -> polygon(child) end)
 
     {%Area{
        description: value(node, "areaDesc", scope),
@@ -130,14 +130,15 @@ defmodule NwsText.Parser.CAP do
      }, for({:error, diagnostic} <- results, do: diagnostic)}
   end
 
-  defp polygon(node, _scope) do
-    with text when is_binary(text) <- text(node),
+  defp polygon({_, _, content} = node) do
+    with true <- Enum.all?(content, &is_binary/1),
+         text = text(node),
          {:ok, points} <- points(text),
          true <- length(Enum.uniq(points)) >= 3 do
       ring = if hd(points) == List.last(points), do: points, else: points ++ [hd(points)]
       {:ok, %Geo.Polygon{coordinates: [ring], srid: 4326}}
     else
-      _ -> {:error, note(:invalid_cap_polygon)}
+      _ -> {:error, note(:invalid_cap_polygon, "invalid CAP polygon")}
     end
   end
 
@@ -170,7 +171,7 @@ defmodule NwsText.Parser.CAP do
 
   defp float(text) do
     case Float.parse(text) do
-      {number, ""} -> {:ok, number}
+      {number, ""} -> {:ok, number + 0.0}
       _ -> :error
     end
   end
@@ -182,7 +183,7 @@ defmodule NwsText.Parser.CAP do
 
   defp text({_, _, content}), do: content |> Enum.filter(&is_binary/1) |> Enum.join() |> String.trim()
 
-  defp note(code), do: %Diagnostic{code: code, line: nil, message: Atom.to_string(code)}
+  defp note(code, message), do: %Diagnostic{code: code, line: nil, message: message}
 
   defp code(node, scope), do: %{name: value(node, "valueName", scope), value: value(node, "value", scope)}
 
@@ -223,5 +224,6 @@ defmodule NwsText.Parser.CAP do
     end
   end
 
-  defp diagnostic(code), do: {nil, [%Diagnostic{code: code, line: nil, message: Atom.to_string(code)}]}
+  defp diagnostic(code), do: diagnostic(code, Atom.to_string(code))
+  defp diagnostic(code, message), do: {nil, [note(code, message)]}
 end

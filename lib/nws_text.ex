@@ -20,8 +20,22 @@ defmodule NwsText do
   def parse(_, _), do: {:error, %ParseError{code: :invalid_input, message: "expected a text product"}}
 
   @doc "Parse headlines, labeled sections, and impact tags from product text; no WMO header is needed."
-  def parse_narrative(text) when is_binary(text) do
-    normalized = Parser.LineEndings.normalize_narrative(text)
+  def parse_narrative(text, opts \\ [])
+
+  def parse_narrative(text, opts) when is_binary(text) and is_list(opts) do
+    mode = Keyword.get(opts, :line_endings, :auto)
+
+    if mode in [:auto, :single, :double] do
+      do_parse_narrative(text, mode)
+    else
+      {:error, %ParseError{code: :invalid_input, message: "line_endings must be :auto, :single, or :double"}}
+    end
+  end
+
+  def parse_narrative(_, _), do: {:error, %ParseError{code: :invalid_input, message: "expected text"}}
+
+  defp do_parse_narrative(text, mode) do
+    normalized = Parser.LineEndings.normalize_narrative(text, mode)
     lines = String.split(normalized, "\n")
 
     {:ok,
@@ -31,6 +45,4 @@ defmodule NwsText do
        impact_tags: Parser.Narrative.tags(lines)
      }}
   end
-
-  def parse_narrative(_), do: {:error, %ParseError{code: :invalid_input, message: "expected text"}}
 end
