@@ -30,7 +30,7 @@ defmodule NwsText.MixProject do
   defp deps do
     [
       {:geo, "~> 4.1"},
-      {:saxy, "~> 1.6"},
+      {:saxy, "~> 1.7"},
       {:nimble_parsec, "~> 1.4"},
       {:jason, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_unit_json, "~> 0.6", only: :test, runtime: false},
@@ -48,7 +48,7 @@ defmodule NwsText.MixProject do
   end
 
   defp docs do
-    [main: "readme", extras: ["README.md", "CHANGELOG.md"], source_ref: "v#{@version}"]
+    [main: "readme", extras: ["README.md", "CHANGELOG.md", "LICENSE"], source_ref: "v#{@version}"]
   end
 
   # Inside a parent umbrella's apps/ directory, share its build, deps, lockfile, and config.
