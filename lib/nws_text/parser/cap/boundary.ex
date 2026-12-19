@@ -6,15 +6,21 @@ defmodule NwsText.Parser.CAP.Boundary do
   @namespace "urn:oasis:names:tc:emergency:cap:1.2"
 
   def extract(text) do
+    case split(text) do
+      {text, nil, _} -> {text, nil}
+      {prefix, xml, suffix} -> {prefix <> suffix, xml}
+    end
+  end
+
+  def split(text) do
     case locate(text, text, 0) do
       nil ->
-        {text, nil}
+        {text, nil, ""}
 
       {start, tail} ->
         length = document_length(tail)
         xml = binary_part(tail, 0, length)
-        remaining = binary_part(text, 0, start) <> binary_part(tail, length, byte_size(tail) - length)
-        {remaining, xml}
+        {binary_part(text, 0, start), xml, binary_part(tail, length, byte_size(tail) - length)}
     end
   end
 

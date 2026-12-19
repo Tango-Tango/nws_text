@@ -5,7 +5,7 @@ defmodule NwsText.Parser.Segments do
   alias NwsText.Model.Segment
   alias NwsText.Parser.{HydroVTEC, Motion, Narrative, Polygon, UGC, VTEC}
 
-  def parse(text, reference, xml, center) do
+  def parse(text, reference, xml, center, raw \\ nil, line_spans \\ nil) do
     coded_text = mask_cap(text, xml)
 
     {parts, offset, line} =
@@ -13,21 +13,25 @@ defmodule NwsText.Parser.Segments do
       |> Regex.scan(coded_text, return: :index)
       |> Enum.reduce({[], 0, 1}, fn [{position, separator_size}], {parts, offset, line} ->
         size = position - offset
-        raw = binary_part(text, offset, size)
+        chunk = binary_part(text, offset, size)
         coded = binary_part(coded_text, offset, size)
-        {[{raw, coded, line} | parts], position + separator_size, line + length(:binary.matches(raw, "\n")) + 1}
+        end_line = line + length(:binary.matches(chunk, "\n"))
+        slice = slice(raw, line_spans, line, end_line)
+        {[{slice || chunk, chunk, coded, line} | parts], position + separator_size, end_line + 1}
       end)
 
     size = byte_size(text) - offset
+    last = binary_part(text, offset, size)
+    slice = slice(raw, line_spans, line, nil)
 
     chunks =
-      [{binary_part(text, offset, size), binary_part(coded_text, offset, size), line} | parts]
+      [{slice || last, last, binary_part(coded_text, offset, size), line} | parts]
       |> Enum.reverse()
-      |> Enum.reject(fn {raw, _, _} -> String.trim(raw) == "" end)
+      |> Enum.reject(fn {_, chunk, _, _} -> String.trim(chunk) == "" end)
 
-    Enum.reduce_while(Enum.with_index(chunks), {:ok, [], []}, fn {{raw, coded, start}, index},
+    Enum.reduce_while(Enum.with_index(chunks), {:ok, [], []}, fn {{raw_text, _, coded, start}, index},
                                                                  {:ok, acc, diagnostics} ->
-      case segment(raw, coded, index, reference, start, center) do
+      case segment(raw_text, coded, index, reference, start, center) do
         {:ok, part, notes} -> {:cont, {:ok, [part | acc], diagnostics ++ notes}}
         {:error, _} = error -> {:halt, error}
       end
@@ -36,6 +40,23 @@ defmodule NwsText.Parser.Segments do
       {:ok, parts, diagnostics} -> {:ok, Enum.reverse(parts), diagnostics}
       error -> error
     end
+  end
+
+  # Slice the verbatim source text of a chunk from the original input.
+  defp slice(nil, _, _, _), do: nil
+  defp slice(_, nil, _, _), do: nil
+
+  defp slice(raw, spans, start_line, end_line) do
+    start_byte = span_at(spans, start_line, 0, byte_size(raw))
+
+    end_byte =
+      if end_line, do: span_at(spans, end_line, 1, byte_size(raw)), else: byte_size(raw)
+
+    binary_part(raw, start_byte, max(end_byte - start_byte, 0))
+  end
+
+  defp span_at(spans, line, field, default) do
+    if line - 1 < tuple_size(spans), do: spans |> elem(line - 1) |> elem(field), else: default
   end
 
   defp mask_cap(text, nil), do: text
