@@ -5,6 +5,9 @@
   // (.github/workflows/ci.yml): compile without warnings, format, credo and the tests.
   "test": "mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict && mix test",
 
+  // Keep no pooled Worktrees; nws_text is rarely modified and builds quickly on cold start.
+  "warmPool": false,
+
   "env": {
     // For colors and correct terminal output.
     "TERM": "xterm-256color",
